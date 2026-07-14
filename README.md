@@ -1,33 +1,45 @@
-# 🏠 Dingwall Homelab
+# Dingwall Homelab — Infrastructure as Code
 
-A self-hosted infrastructure running on a multi-node Proxmox cluster, managed as Infrastructure as Code. Everything behind Cloudflare tunnels with zero-trust access controls.
+![Proxmox](https://img.shields.io/badge/Proxmox_VE-3--node_cluster-E57000?logo=proxmox&logoColor=white)
+![Docker](https://img.shields.io/badge/Docker_Compose-20%2B_services-2496ED?logo=docker&logoColor=white)
+![ZFS](https://img.shields.io/badge/ZFS-mirrored_pools-2CA5E0)
+![Cloudflare](https://img.shields.io/badge/Cloudflare-Zero_Trust-F38020?logo=cloudflare&logoColor=white)
+![License](https://img.shields.io/badge/license-MIT-green)
 
-## Architecture Overview
+Self-hosted infrastructure on a multi-node Proxmox cluster, managed as code. Every external service sits behind Cloudflare Tunnel with zero-trust access — **no open firewall ports, anywhere**. This repo is the IaC layer: the compose stack, config templates, and the design decisions behind them.
+
+> **Why this repo exists:** I'm an operations manager transitioning into data analytics. This homelab is where I practice production discipline — version control, idempotent automation, incident post-mortems, and documentation — on infrastructure I actually depend on. It's not meant to be cloned and run as-is, but the patterns may be useful if you're building something similar.
+
+## Highlights
+
+- **Zero-trust ingress** — Cloudflare Tunnel + Access policies per service; email OTP for sensitive apps; split-DNS via Pi-hole for LAN-fast internal routing
+- **VPN-isolated download pipeline** — Gluetun network namespace wraps the entire torrent stack; if the VPN drops, downloads stop (kill-switch by architecture, not by rule)
+- **Data integrity as a practice** — mirrored ZFS pools, scheduled scrubs, snapshot-before-change protocol, and a tested recovery runbook (survived a real corruption event: 15 permanent errors traced, quarantined, and re-acquired with zero library impact)
+- **Power-failure resilience** — UPS with NUT-driven clean shutdown, BIOS restore-on-AC, and a drill-proven unattended self-boot after outage
+- **Self-healing services** — health checks + a resurrector pattern, with hard-won rules about healthcheck design (always `127.0.0.1`, never trust a failing check before checking the check)
+
+## Architecture
 
 ```
 ┌─────────────────────────────────────────────────────┐
-│                   Cloudflare Tunnel                  │
-│              *.thedingwalls.com (Access)             │
+│                  Cloudflare Tunnel                   │
+│             *.thedingwalls.com (Access)              │
 └──────────────────────┬──────────────────────────────┘
-                       │
+                       │  (no inbound ports)
 ┌──────────────────────▼──────────────────────────────┐
-│              Proxmox VE Cluster                      │
+│                Proxmox VE Cluster                    │
 │                                                      │
-│  ┌──────────┐  ┌──────────┐  ┌──────────┐          │
-│  │pve-ugreen│  │pve-beelink│ │pve-lenovo│          │
-│  └────┬─────┘  └─────┬────┘  └────┬─────┘          │
-│       │              │             │                 │
-│       └──────────────┼─────────────┘                 │
-│                      │                               │
-│          ┌───────────▼───────────┐                   │
-│          │   srv-media-stack     │                   │
-│          │   (Docker Host VM)    │                   │
-│          │                       │                   │
-│          │  ┌─────────────────┐  │                   │
-│          │  │ Docker Compose  │  │                   │
-│          │  │  20+ services   │  │                   │
-│          │  └─────────────────┘  │                   │
-│          └───────────────────────┘                   │
+│  ┌──────────┐   ┌───────────┐   ┌──────────┐        │
+│  │pve-ugreen│   │pve-beelink│   │pve-lenovo│        │
+│  │ ZFS vault│   │ HAOS VM   │   │ util LXCs│        │
+│  └────┬─────┘   └───────────┘   └──────────┘        │
+│       │ VirtIO-FS                                    │
+│  ┌────▼──────────────────┐                           │
+│  │   srv-media-stack VM  │                           │
+│  │  Docker Compose stack │                           │
+│  │  (20+ services, one   │                           │
+│  │   file, one command)  │                           │
+│  └───────────────────────┘                           │
 └──────────────────────────────────────────────────────┘
 ```
 
@@ -36,56 +48,67 @@ A self-hosted infrastructure running on a multi-node Proxmox cluster, managed as
 | Category | Services | Purpose |
 |----------|----------|---------|
 | **Media** | Jellyfin, Jellyseerr | Media server & request management |
-| **Automation** | Radarr, Sonarr, Lidarr | Media library automation |
-| **Downloads** | qBittorrent, Gluetun (VPN), Jackett | Secure download pipeline |
-| **Smart Home** | Home Assistant, Ecobee, Hue, Sonos | Home automation & dashboards |
-| **Network** | Pi-hole, Cloudflare Tunnel, Tinyproxy | DNS, reverse proxy, ad blocking |
-| **Infrastructure** | Proxmox VE, ZFS, VirtIO-FS | Hypervisor, storage, file sharing |
+| **Automation** | Radarr, Sonarr, Lidarr | Library automation |
+| **Downloads** | qBittorrent, Gluetun (VPN), Jackett, FlareSolverr | Isolated download pipeline |
+| **Photos** | Immich | Self-hosted photo backup & ML search |
+| **Smart Home** | Home Assistant, Ecobee, Hue, Sonos | Automation & family dashboard |
+| **Network** | Pi-hole, Cloudflare Tunnel, Tinyproxy | DNS, zero-trust ingress, proxying |
+| **Infrastructure** | Proxmox VE, ZFS, VirtIO-FS, NUT | Hypervisor, storage, file sharing, UPS |
 
 ## Tech Stack
 
-- **Hypervisor:** Proxmox VE (multi-node cluster)
-- **Storage:** ZFS pools with scheduled scrubs
-- **Containers:** Docker Compose (single stack)
-- **Networking:** Cloudflare Tunnel + Access (zero-trust), Pi-hole (local DNS), split-DNS
-- **File Sharing:** VirtIO-FS between host and VMs
-- **Monitoring:** Home Assistant Command Center dashboard
+- **Hypervisor:** Proxmox VE, 3-node cluster
+- **Storage:** Mirrored ZFS pools, scheduled scrubs, snapshot-gated changes
+- **Containers:** Docker Compose v2, single stack, UID/GID-standardized
+- **Networking:** Cloudflare Tunnel + Access (zero-trust), Pi-hole split-DNS
+- **Host↔VM sharing:** VirtIO-FS
+- **Resilience:** NUT (UPS), systemd `Restart=always` units, ntfy push alerting
+
+## Key Design Decisions
+
+**One compose file.** A single `docker compose up -d` brings up the entire stack. Service dependencies (VPN → download clients → indexers) are expressed with `depends_on`, `network_mode`, and health checks — the dependency graph lives in code, not in my head.
+
+**Cloudflare Tunnel over a reverse proxy.** Zero open ports. Per-service access policies. OTP auth for admin surfaces. No certificate management. The tradeoff — a cloud dependency for ingress — is acceptable for a homelab; LAN access survives an internet outage via split-DNS.
+
+**ZFS everywhere it matters.** Checksumming caught real silent corruption; snapshots have rolled back real mistakes. The pool layout is deliberately boring: mirrors, not RAIDZ, for simple expansion and fast resilver.
+
+**Hardlink-compatible storage layout.** Torrent and media directories share one ZFS dataset, so completed downloads hardlink into the library instantly — no copy, no double disk usage, seeding continues.
+
+**Secrets never touch git.** All credentials flow through `.env` (gitignored) and Docker secrets. The `.gitignore` here blocks entire classes of leak (`*token*`, `*secret*`, `*.json` except manifests). Docs use a `[REDACTED-*]` convention.
+
+## Operational Discipline
+
+The practices that keep this maintainable by one person:
+
+1. **Diagnose before fixing** — every incident starts with a single diagnostic block that gathers all state; no guess-and-chain fixes
+2. **Idempotent changes only** — every command safe to run twice; check-before-create
+3. **Verify every change** — a change without a verification command is incomplete
+4. **Snapshot before risk** — ZFS/Proxmox snapshot before anything stateful, with a declared rollback tier
+5. **Write it down** — incidents become runbooks; sessions end with handoff docs (kept in a private companion repo)
 
 ## Repo Structure
 
 ```
 homelab-infra/
 ├── README.md
+├── LICENSE
 ├── .gitignore
-├── .env.example              # Template with placeholder values
+├── .env.example              # Template — placeholder values only
 ├── docker-compose.yml        # Full service stack
 ├── docs/
-│   ├── architecture.md       # Detailed architecture decisions
-│   ├── network-diagram.md    # Network topology
-│   └── runbooks/             # Troubleshooting guides
-│       ├── vpn-troubleshoot.md
-│       └── container-recovery.md
+│   ├── architecture.md
+│   ├── network-diagram.md
+│   └── runbooks/
 └── configs/
     └── cloudflare/
         └── config.yml.example
 ```
 
-## Key Design Decisions
+## Related Repos
 
-**Why a single compose file?** Simplicity. One `docker-compose up -d` brings everything up. Dependencies between services (VPN → download clients → arr apps) are managed with `depends_on` and health checks.
-
-**Why Cloudflare Tunnel over a traditional reverse proxy?** No open ports on the firewall. Zero-trust access policies per service. Email OTP authentication for sensitive services. No SSL certificate management.
-
-**Why ZFS?** Data integrity with checksumming, snapshots before risky changes, and easy pool expansion as drives are added.
-
-## Getting Started
-
-This repo documents my personal infrastructure. It's not meant to be cloned and run as-is, but the patterns, configs, and documentation may be useful if you're building something similar.
-
-1. Copy `.env.example` to `.env` and fill in your values
-2. Review `docker-compose.yml` and adjust paths/ports
-3. `docker compose up -d`
+- **fantasy-warehouse** *(private)* — Postgres data warehouse + API ingest pipeline (data-analytics portfolio)
+- **homelab-operator** *(private)* — GitOps human-in-the-loop pattern: AI proposes via PR, I approve from my phone, a deterministic script applies
 
 ## License
 
-This project is shared for educational and portfolio purposes.
+MIT — see [LICENSE](LICENSE). Shared for educational and portfolio purposes.
