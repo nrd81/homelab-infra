@@ -10,11 +10,11 @@ The homelab runs on three physical machines, each chosen for a different strengt
 
 | Node | Hardware | Role |
 |------|----------|------|
-| pve-ugreen | NAS-style, multiple drive bays | Primary storage, ZFS pools |
-| pve-beelink | Mini PC, low power | Lightweight services, always-on |
-| pve-lenovo | Higher compute | Heavy workloads |
+| pve-ugreen | NAS-style, multiple drive bays | Primary storage (ZFS pools) and the main Docker VM that runs the compose stack |
+| pve-beelink | Mini PC, low power | Home Assistant OS VM, always-on |
+| pve-lenovo | Small-form-factor PC | Utility LXCs: DNS and other small always-on services |
 
-Each node runs Proxmox VE as the hypervisor. VMs are distributed based on resource needs rather than stacking everything on one box.
+Each node runs Proxmox VE as the hypervisor. Guests are placed by what they need: the storage-heavy stack sits beside the disks, and the services the house depends on (DNS, home automation) run on separate hardware so a problem on the storage node does not take them down with it.
 
 ### Why Proxmox over bare-metal Docker?
 

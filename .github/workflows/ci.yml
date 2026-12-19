@@ -1,0 +1,40 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compose:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: .env.example documents exactly the variables the stack reads
+        run: python3 tools/check_env.py
+
+      - name: The stack parses and resolves with the template values
+        run: |
+          mkdir -p secrets
+          echo placeholder > secrets/postgres_central_password
+          echo placeholder > secrets/pgadmin_password
+          docker compose --env-file .env.example -f docker-compose.yml config --quiet
+
+      - name: Every service resolved
+        run: |
+          count=$(docker compose --env-file .env.example -f docker-compose.yml config --services | wc -l)
+          echo "services: $count"
+          test "$count" -ge 20
+
+      - name: No env file other than the template is tracked
+        run: |
+          tracked=$(git ls-files | grep -E '(^|/)\.env' | grep -v -x '.env.example' || true)
+          if [ -n "$tracked" ]; then echo "tracked env files: $tracked"; exit 1; fi
