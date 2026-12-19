@@ -5,6 +5,7 @@
 ![ZFS](https://img.shields.io/badge/ZFS-mirrored_pools-2CA5E0)
 ![Cloudflare](https://img.shields.io/badge/Cloudflare-Zero_Trust-F38020?logo=cloudflare&logoColor=white)
 ![License](https://img.shields.io/badge/license-MIT-green)
+[![ci](https://github.com/nrd81/homelab-infra/actions/workflows/ci.yml/badge.svg)](https://github.com/nrd81/homelab-infra/actions/workflows/ci.yml)
 
 Self-hosted infrastructure on a multi-node Proxmox cluster, managed as code. Every external service sits behind Cloudflare Tunnel with zero-trust access — **no open firewall ports, anywhere**. This repo is the IaC layer: the compose stack, config templates, and the design decisions behind them.
 
@@ -93,20 +94,31 @@ homelab-infra/
 ├── README.md
 ├── LICENSE
 ├── .gitignore
-├── .env.example              # Template — placeholder values only
-├── docker-compose.yml        # Full service stack
+├── .env.example              # Template: placeholder values only, checked against the compose file
+├── docker-compose.yml        # Full service stack (snapshot of the live file, May 2026)
 ├── docs/
 │   ├── architecture.md
-│   ├── network-diagram.md
 │   └── runbooks/
-└── configs/
-    └── cloudflare/
-        └── config.yml.example
+│       ├── container-recovery.md
+│       └── vpn-troubleshoot.md
+├── configs/
+│   └── cloudflare/
+│       └── config.yml.example
+├── tools/
+│   └── check_env.py          # Fails if the template and the compose file disagree
+└── .github/workflows/ci.yml  # Runs the check and `docker compose config` on every push
 ```
+
+## Checks
+
+Every push runs two things in CI:
+
+1. `python tools/check_env.py`: every `${VARIABLE}` the compose file reads is documented in `.env.example`, and the template carries nothing the stack does not read.
+2. `docker compose --env-file .env.example config`: the whole stack parses and resolves using only the template's placeholder values, which proves no secret is needed to validate it.
 
 ## Related Repos
 
-- **fantasy-warehouse** *(private)* — Postgres data warehouse + API ingest pipeline (data-analytics portfolio)
+- **[fantasy-warehouse](https://github.com/nrd81/fantasy-warehouse)** — Postgres data warehouse + API ingest pipeline that runs on this stack's `postgres-central` (data-analytics portfolio)
 - **homelab-operator** *(private)* — GitOps human-in-the-loop pattern: AI proposes via PR, I approve from my phone, a deterministic script applies
 
 ## License
